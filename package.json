@@ -1,0 +1,35 @@
+{
+  "name": "clientuyo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A customer loyalty and retention platform for independent businesses.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "test:db": "node --test supabase/tests/business-foundation.test.mjs supabase/tests/business-activity.test.mjs supabase/tests/visit-rewards.test.mjs"
+  },
+  "keywords": [
+    "loyalty",
+    "crm",
+    "pwa"
+  ],
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.1",
+    "@zxing/browser": "^0.1.5",
+    "lucide-react": "^1.92.0",
+    "qrcode.react": "^4.2.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4"
+  }
+}

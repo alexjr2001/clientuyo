@@ -1,0 +1,17 @@
+{
+  "name": "Clientuyo — Customer loyalty & retention",
+  "short_name": "Clientuyo",
+  "description": "Ayuda a los negocios a conseguir que sus clientes regresen.",
+  "theme_color": "#f7f8f4",
+  "background_color": "#f7f8f4",
+  "display": "standalone",
+  "start_url": "/",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
