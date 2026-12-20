@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { Building2, Check, Plus, Store, Users } from 'lucide-react'
 import BusinessEditor from './BusinessEditor'
+import PlatformVisitRewardEditor from './PlatformVisitRewardEditor'
 import { getSupabaseClient } from './supabase'
 import { operationError } from './real-data'
 import type { BusinessLanguage, MemberRole, WorkspaceData } from './real-data'
@@ -104,12 +105,24 @@ export default function RealPlatform({ data, refresh }: Props) {
               {data.businesses.map((business) => <article className={`platform-business-row ${selected?.id === business.id ? 'platform-business-selected' : ''}`} key={business.id}>
                 <span className="platform-business-avatar"><Store size={18} /></span>
                 <span className="platform-business-meta"><strong>{business.name}</strong><small>{business.language.toUpperCase()}</small></span>
-                <button className="button button-outline" type="button" onClick={() => setSelectedId(business.id)}>Configurar</button>
+                <button className={`button ${selected?.id === business.id ? 'platform-selected-button' : 'button-outline'}`} type="button" aria-pressed={selected?.id === business.id} disabled={selected?.id === business.id} onClick={() => setSelectedId(business.id)}>
+                  {selected?.id === business.id && <Check size={14} />}{selected?.id === business.id ? 'Seleccionado' : 'Configurar'}
+                </button>
                 <a className="button button-primary" href={`/negocio/${business.id}`}>Abrir panel</a>
               </article>)}
             </div>}
           </section>
-          {selected && <BusinessEditor business={selected} branches={data.branches.filter((branch) => branch.business_id === selected.id)} canEdit operator language="es" refresh={refresh} />}
+          {selected && <>
+            <section className="platform-selected-context" aria-label="Negocio que estás configurando">
+              <span className="platform-selected-context-icon"><Store size={20} /></span>
+              <div><small>CONFIGURANDO ESTE NEGOCIO</small><h2>{selected.name}</h2><p>{data.branches.filter((branch) => branch.business_id === selected.id).length} sucursales · {selected.language === 'de' ? 'Alemán' : 'Español'}</p></div>
+              <span className="platform-selected-context-badge"><Check size={14} />Seleccionado</span>
+            </section>
+            <div className="platform-config-sections">
+              <BusinessEditor business={selected} branches={data.branches.filter((branch) => branch.business_id === selected.id)} canEdit operator language="es" refresh={refresh} />
+              <PlatformVisitRewardEditor key={selected.id} business={selected} refresh={refresh} />
+            </div>
+          </>}
         </div>
         {selected && <aside className="platform-panel platform-users-panel">
           <div className="platform-section-heading"><span><Users size={17} /></span><div><h2>Acceso al negocio</h2><p>{selected.name}</p></div></div>

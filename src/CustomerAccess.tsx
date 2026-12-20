@@ -160,7 +160,7 @@ export default function CustomerAccess({ language }: { language: AppLanguage }) 
         <section className="portal-panel customer-access-panel">
           <span className="customer-access-icon"><ShieldCheck size={22} /></span>
           <h1>{t.title}</h1>
-          {loading ? <p role="status">{t.loading}</p> : sessionActive ? (
+          {loading ? <p className="real-loading" role="status">{t.loading}</p> : sessionActive ? (
             <div className="customer-access-content">
               <strong className="customer-access-success"><Check size={16} />{t.authenticated}</strong>
               <p>{t.pending}</p>

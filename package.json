@@ -4,11 +4,14 @@
   "private": true,
   "type": "module",
   "description": "A customer loyalty and retention platform for independent businesses.",
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test:db": "node --test supabase/tests/business-foundation.test.mjs supabase/tests/business-activity.test.mjs supabase/tests/visit-rewards.test.mjs"
+    "test:db": "node --test supabase/tests/business-foundation.test.mjs supabase/tests/business-activity.test.mjs supabase/tests/visit-rewards.test.mjs supabase/tests/customer-accounts.test.mjs"
   },
   "keywords": [
     "loyalty",

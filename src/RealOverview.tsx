@@ -4,7 +4,6 @@ import { operationError } from './real-data'
 import { loadActivity, summarizeVisits } from './business-data'
 import { formatRelativeDay } from './relative-date'
 import type { Branch, Business, BusinessLanguage } from './real-data'
-import type { Customer, Visit } from './business-data'
 
 const words = {
   es: {
@@ -69,7 +68,7 @@ const words = {
   },
 } satisfies Record<BusinessLanguage, Record<string, string>>
 
-type Activity = { customers: Customer[]; visits: Visit[] }
+type Activity = Awaited<ReturnType<typeof loadActivity>>
 
 export default function RealOverview({ business, branches, displayName, openCustomers, openVisit }: { business: Business; branches: Branch[]; displayName: string; openCustomers: () => void; openVisit: () => void }) {
   const [activity, setActivity] = useState<Activity | null>(null)
@@ -102,7 +101,7 @@ export default function RealOverview({ business, branches, displayName, openCust
   })
   const currentMonthVisits = months[5].count
   const chartMax = Math.max(1, ...months.map((month) => month.count))
-  const summaries = summarizeVisits(activity?.visits ?? [])
+  const summaries = summarizeVisits(activity?.visits ?? [], activity?.pointRedemptions ?? [])
   const customers = activity?.customers.map((customer) => {
     const summary = summaries.get(customer.id)
     return { ...customer, visits: summary?.visits ?? 0, points: summary?.points ?? 0, lastVisit: summary?.lastVisit }
@@ -128,7 +127,7 @@ export default function RealOverview({ business, branches, displayName, openCust
         { label: t.customers, value: metricValue(customers.length), icon: UsersRound, detail: '' },
         { label: t.monthVisits, value: metricValue(currentMonthVisits), icon: CalendarDays, detail: '' },
         { label: t.returnRate, value: '—', icon: ArrowUpRight, detail: t.pending },
-        { label: t.redeemed, value: '—', icon: Gift, detail: t.pending },
+        { label: t.redeemed, value: metricValue((activity?.visitRedemptions.length ?? 0) + (activity?.pointRedemptions.length ?? 0)), icon: Gift, detail: '' },
       ].map((metric) => <article className="metric-card" key={metric.label}><div className="metric-top"><span className="metric-icon"><metric.icon size={17} /></span></div><p className="metric-label">{metric.label}</p><strong className="metric-value">{metric.value}</strong><small className="metric-detail">{metric.detail}</small></article>)}
     </section>
     <section className="dashboard-grid">

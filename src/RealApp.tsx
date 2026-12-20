@@ -8,8 +8,8 @@ import StaffLogin from './StaffLogin'
 import RealPlatform from './RealPlatform'
 import RealBusiness from './RealBusiness'
 
-const CustomerAccess = lazy(() => import('./CustomerAccess'))
 const CustomerCard = lazy(() => import('./CustomerCard'))
+const CustomerAccount = lazy(() => import('./CustomerAccount'))
 
 type AuthState = { status: 'loading' } | { status: 'error' } | { status: 'signed-out' } | { status: 'signed-in'; session: Session }
 
@@ -17,6 +17,7 @@ function SignedInWorkspace({ session, signOut, authBusy, authError }: { session:
   const [data, setData] = useState<WorkspaceData | null>(null)
   const [loadError, setLoadError] = useState('')
   const [route, setRoute] = useState(window.location.pathname)
+  const [hasCards, setHasCards] = useState<boolean | null>(null)
 
   const refresh = useCallback(async () => {
     const next = await loadWorkspace()
@@ -26,8 +27,10 @@ function SignedInWorkspace({ session, signOut, authBusy, authError }: { session:
 
   useEffect(() => {
     let active = true
-    void loadWorkspace().then((next) => {
-      if (active) setData(next)
+    void Promise.all([loadWorkspace(), getSupabaseClient().rpc('get_my_customer_cards')]).then(([next, cards]) => {
+      if (cards.error) throw cards.error
+      if (!Array.isArray(cards.data)) throw new Error('Invalid customer cards response.')
+      if (active) { setData(next); setHasCards(cards.data.length > 0) }
     }).catch((error: unknown) => {
       if (active) setLoadError(operationError(error))
     })
@@ -41,13 +44,14 @@ function SignedInWorkspace({ session, signOut, authBusy, authError }: { session:
   }, [])
 
   useEffect(() => {
-    if (!data || route !== '/') return
-    const target = data.operator ? '/plataforma' : data.businesses[0] ? `/negocio/${data.businesses[0].id}` : null
+    if (!data || hasCards === null || route !== '/') return
+    if (hasCards && (data.operator || data.businesses.length)) return
+    const target = data.operator ? '/plataforma' : data.businesses[0] ? `/negocio/${data.businesses[0].id}` : '/mis-tarjetas'
     if (target) {
       window.history.replaceState({}, '', target)
       setRoute(target)
     }
-  }, [data, route])
+  }, [data, route, hasCards])
 
   const navigate = (path: string) => {
     window.history.pushState({}, '', path)
@@ -55,7 +59,9 @@ function SignedInWorkspace({ session, signOut, authBusy, authError }: { session:
   }
 
   if (loadError && !data) return <div className="customer-portal"><main className="customer-access"><section className="portal-panel customer-access-panel"><h1>No se pudo cargar el acceso</h1><p className="real-error" role="alert">{loadError}</p><button className="button button-outline" type="button" onClick={() => { setLoadError(''); void refresh().catch((error: unknown) => setLoadError(operationError(error))) }}>Reintentar</button><button className="text-button real-inline-link" type="button" disabled={authBusy} onClick={signOut}>Cerrar sesión</button>{authError && <p className="real-error" role="alert">{authError}</p>}</section></main></div>
-  if (!data) return <p className="real-loading" role="status">Cargando acceso…</p>
+  if (!data || hasCards === null) return <p className="real-loading" role="status">Cargando acceso…</p>
+
+  if (route === '/' && hasCards && (data.operator || data.businesses.length > 0)) return <div className="customer-portal"><main className="customer-access"><section className="portal-panel customer-access-panel"><h1>Elige tu espacio</h1><div className="customer-access-content">{data.operator && <button className="button button-outline" type="button" onClick={() => navigate('/plataforma')}>Plataforma</button>}{data.businesses.map((item) => <button className="button button-outline" type="button" key={item.id} onClick={() => navigate(`/negocio/${item.id}`)}>{item.name}</button>)}<a className="button button-primary" href="/mis-tarjetas">Mis tarjetas</a><button className="text-button" type="button" onClick={signOut}>Cerrar sesión</button></div></section></main></div>
 
   const businessMatch = /^\/negocio\/([0-9a-f-]+)\/?$/i.exec(route)
   const business = businessMatch
@@ -67,7 +73,7 @@ function SignedInWorkspace({ session, signOut, authBusy, authError }: { session:
   if (business) return <RealBusiness business={business} data={data} userId={session.user.id} email={session.user.email ?? ''} displayName={displayName} refresh={refresh} openBusiness={(id) => navigate(`/negocio/${id}`)} openPlatform={() => navigate('/plataforma')} signOut={signOut} authBusy={authBusy} authError={authError} />
 
   if (data.operator && (route === '/' || route === '/plataforma' || route === '/plataforma/')) {
-    return <div className="platform-shell"><header className="platform-topbar"><a className="platform-logo" href="/plataforma"><span><Building2 size={19} /></span><strong>Clientuyo</strong></a><div><small>ADMINISTRACIÓN GLOBAL</small><h1>Plataforma</h1></div><span className="platform-badge">{session.user.email}</span><button className="button button-outline" type="button" disabled={authBusy} onClick={signOut}>Cerrar sesión</button></header>{authError && <p className="real-error real-global-error" role="alert">{authError}</p>}<RealPlatform data={data} refresh={refresh} /></div>
+    return <div className="platform-shell"><header className="platform-topbar"><a className="platform-logo" href="/plataforma"><span><Building2 size={19} /></span><strong>Clientuyo</strong></a><div><small>ADMINISTRACIÓN GLOBAL</small><h1>Plataforma</h1></div><span className="platform-badge">{session.user.email}</span><a className="button button-outline" href="/mis-tarjetas">Mis tarjetas</a><button className="button button-outline" type="button" disabled={authBusy} onClick={signOut}>Cerrar sesión</button></header>{authError && <p className="real-error real-global-error" role="alert">{authError}</p>}<RealPlatform data={data} refresh={refresh} /></div>
   }
 
   return <div className="customer-portal"><main className="customer-access"><section className="portal-panel customer-access-panel"><h1>Acceso no disponible</h1><p className="customer-access-note">{data.businesses.length === 0 && !data.operator ? 'Tu cuenta aún no está asignada a un negocio. Contacta con el administrador de Clientuyo.' : 'No tienes acceso a esta página o negocio.'}</p>{data.operator && <button className="button button-outline real-inline-link" type="button" onClick={() => navigate('/plataforma')}>Ir a la plataforma</button>}{!data.operator && data.businesses.length > 0 && <button className="button button-outline real-inline-link" type="button" onClick={() => navigate('/')}>Ir a mi negocio</button>}<button className="text-button real-inline-link" type="button" disabled={authBusy} onClick={signOut}>Cerrar sesión</button>{authError && <p className="real-error" role="alert">{authError}</p>}</section></main></div>
@@ -109,10 +115,14 @@ export default function RealApp() {
     }
   }
 
-  if (/^\/acceso-cliente\/?$/.test(window.location.pathname)) return <Suspense fallback={<p className="real-loading" role="status">Cargando acceso…</p>}><CustomerAccess language="es" /></Suspense>
   if (/^\/cliente(?:\/|$)/.test(window.location.pathname)) return <Suspense fallback={<p className="real-loading" role="status">Cargando tarjeta…</p>}><CustomerCard /></Suspense>
   if (auth.status === 'loading') return <p className="real-loading" role="status">Comprobando sesión…</p>
   if (auth.status === 'error') return <p className="real-error" role="alert">No se pudo iniciar Supabase. Revisa la configuración y recarga la página.</p>
   if (auth.status === 'signed-out') return <StaffLogin />
+  const pathname = window.location.pathname
+  const registration = /^\/registro\/([0-9a-f-]{36})\/?$/i.exec(pathname)
+  const customerCard = /^\/mis-tarjetas\/([0-9a-f-]{36})\/?$/i.exec(pathname)
+  if (customerCard) return <Suspense fallback={<p className="real-loading" role="status">Cargando tarjeta…</p>}><CustomerCard customerId={customerCard[1]} /></Suspense>
+  if (registration || /^\/(?:acceso-cliente|mis-tarjetas)\/?$/.test(pathname)) return <Suspense fallback={<p className="real-loading" role="status">Cargando acceso…</p>}><CustomerAccount businessId={registration?.[1]} signOut={() => void signOut()} /></Suspense>
   return <SignedInWorkspace key={auth.session.user.id} session={auth.session} signOut={() => void signOut()} authBusy={authBusy} authError={authError} />
 }

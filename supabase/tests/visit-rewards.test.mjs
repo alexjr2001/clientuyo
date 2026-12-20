@@ -7,6 +7,7 @@ const ids = {
   admin: '00000000-0000-0000-0000-000000000001',
   employee: '00000000-0000-0000-0000-000000000002',
   outsider: '00000000-0000-0000-0000-000000000003',
+  operator: '00000000-0000-0000-0000-000000000004',
   business: '10000000-0000-0000-0000-000000000001',
   other: '10000000-0000-0000-0000-000000000002',
   branch: '20000000-0000-0000-0000-000000000001',
@@ -41,11 +42,12 @@ before(async () => {
     grant usage on schema auth to anon, authenticated;
     grant execute on function auth.uid() to anon, authenticated;
   `)
-  for (const file of ['20261219191500_create_business_foundation.sql', '20261219233000_business_activity.sql', '20261220010000_visit_rewards.sql']) {
+  for (const file of ['20261219191500_create_business_foundation.sql', '20261219233000_business_activity.sql', '20261220010000_visit_rewards.sql', '20261220030000_manage_loyalty_rewards.sql', '20261220040000_point_reward_redemptions.sql']) {
     await db.exec(await readFile(new URL(`../migrations/${file}`, import.meta.url), 'utf8'))
   }
   await db.exec(`
-    insert into auth.users (id) values ('${ids.admin}'), ('${ids.employee}'), ('${ids.outsider}');
+    insert into auth.users (id) values ('${ids.admin}'), ('${ids.employee}'), ('${ids.outsider}'), ('${ids.operator}');
+    insert into clientuyo_private.platform_operators (user_id) values ('${ids.operator}');
     insert into public.businesses (id, name, language, created_by) values ('${ids.business}', 'Negocio', 'es', '${ids.admin}'), ('${ids.other}', 'Other', 'de', '${ids.admin}');
     insert into public.branches (id, business_id, name) values ('${ids.branch}', '${ids.business}', 'Principal'), ('${ids.otherBranch}', '${ids.other}', 'Other');
     insert into public.business_memberships (business_id, user_id, role) values
@@ -59,24 +61,34 @@ beforeEach(async () => { await db.exec('begin') })
 afterEach(async () => { await db.exec('rollback') })
 after(async () => { await db?.close() })
 
-test('only an administrator can configure one visit reward without changing point rewards', async () => {
+test('only the platform operator can edit one visit reward; business admins can edit point rewards', async () => {
+  await db.query("insert into public.rewards (business_id, name, points_required) values ($1, 'Point reward', 30)", [ids.business])
   await authenticate(ids.employee)
   await db.exec('savepoint denied')
   await assert.rejects(db.query("insert into public.visit_reward_programs (business_id, name, visits_required) values ($1, 'Cafe', 10)", [ids.business]), { code: '42501' })
   await db.exec('rollback to savepoint denied')
+  await db.query("update public.rewards set points_required = 20 where business_id = $1", [ids.business])
   await db.exec('reset role')
+  assert.deepEqual((await db.query('select name, points_required from public.rewards where business_id = $1', [ids.business])).rows, [{ name: 'Point reward', points_required: 30 }])
   await authenticate(ids.admin)
-  await db.query("insert into public.rewards (business_id, name, points_required) values ($1, 'Point reward', 30)", [ids.business])
-  await db.query("insert into public.visit_reward_programs (business_id, name, visits_required) values ($1, 'Cafe', 10)", [ids.business])
+  await db.query("update public.rewards set name = 'Updated reward', points_required = 40 where business_id = $1", [ids.business])
+  await db.exec('savepoint admin_visit_reward_denied')
+  await assert.rejects(db.query("insert into public.visit_reward_programs (business_id, name, visits_required) values ($1, 'Cafe', 10)", [ids.business]), { code: '42501' })
+  await db.exec('rollback to savepoint admin_visit_reward_denied')
+  await db.query("update public.visit_reward_programs set visits_required = 8 where business_id = $1", [ids.business])
+  await db.exec('reset role')
+  assert.deepEqual((await db.query('select name, visits_required from public.visit_reward_programs where business_id = $1', [ids.business])).rows, [{ name: 'Café gratis', visits_required: 10 }])
+  await authenticate(ids.operator)
+  await db.query("update public.visit_reward_programs set name = 'Té gratis', visits_required = 8 where business_id = $1", [ids.business])
   await db.exec('savepoint duplicate')
   await assert.rejects(db.query("insert into public.visit_reward_programs (business_id, name, visits_required) values ($1, 'Second', 5)", [ids.business]), { code: '23505' })
   await db.exec('rollback to savepoint duplicate')
   assert.equal((await db.query('select * from public.rewards')).rows.length, 1)
-  await assert.rejects(db.query("update public.visit_reward_programs set visits_required = 1"), { code: '42501' })
+  assert.deepEqual((await db.query('select name, visits_required from public.visit_reward_programs where business_id = $1', [ids.business])).rows, [{ name: 'Té gratis', visits_required: 8 }])
+  assert.deepEqual((await db.query('select name, points_required from public.rewards where business_id = $1', [ids.business])).rows, [{ name: 'Updated reward', points_required: 40 }])
 })
 
 test('redemption consumes one earned visit reward once and leaves visits and points intact', async () => {
-  await db.query("insert into public.visit_reward_programs (business_id, name, visits_required) values ($1, 'Cafe', 10)", [ids.business])
   await addVisits(0, 8)
   await authenticate(ids.employee)
   let progress = (await db.query('select * from public.get_visit_reward_progress($1, $2)', [ids.business, ids.customer])).rows[0]
@@ -110,7 +122,6 @@ test('redemption consumes one earned visit reward once and leaves visits and poi
 })
 
 test('redemption rejects outsiders, foreign customers and branches, and direct writes', async () => {
-  await db.query("insert into public.visit_reward_programs (business_id, name, visits_required) values ($1, 'Cafe', 10)", [ids.business])
   await addVisits(0, 9)
   await authenticate(ids.outsider)
   await db.exec('savepoint outsider')
@@ -128,7 +139,6 @@ test('redemption rejects outsiders, foreign customers and branches, and direct w
 
 test('existing visits earn multiple rewards and a retry does not consume another', async () => {
   await addVisits(0, 19)
-  await db.query("insert into public.visit_reward_programs (business_id, name, visits_required) values ($1, 'Cafe', 10)", [ids.business])
   await authenticate(ids.employee)
   let progress = (await db.query('select * from public.get_visit_reward_progress($1, $2)', [ids.business, ids.customer])).rows[0]
   assert.equal(Number(progress.available), 2)
@@ -143,9 +153,9 @@ test('existing visits earn multiple rewards and a retry does not consume another
 })
 
 test('an anonymous card shows only the linked customer and revocation prevents future access', async () => {
-  await db.query("insert into public.visit_reward_programs (business_id, name, visits_required) values ($1, 'Cafe', 10)", [ids.business])
   await addVisits(0, 9)
   await authenticate(ids.admin)
+  await db.query("insert into public.rewards (business_id, name, points_required) values ($1, 'Café gratis', 30)", [ids.business])
   const token = (await db.query('select public.issue_customer_portal_link($1, $2) as token', [ids.business, ids.customer])).rows[0].token
   await db.exec('reset role')
   await db.exec('set local role anon')
@@ -173,6 +183,14 @@ test('an anonymous card shows only the linked customer and revocation prevents f
   assert.equal(Number(updated.points), 50)
   assert.equal(Number(updated.visits_total), 10)
   await db.exec('reset role')
+  await authenticate(ids.employee)
+  await db.query("select * from public.redeem_point_reward($1, $2, $3, $4, $5)", [ids.business, ids.customer, (await db.query('select id from public.rewards where business_id = $1', [ids.business])).rows[0].id, ids.branch, ids.request])
+  await db.exec('reset role')
+  await db.exec('set local role anon')
+  assert.equal(Number((await db.query('select * from public.get_customer_portal($1)', [token])).rows[0].points), 20)
+  assert.equal(Number((await db.query('select * from public.get_customer_point_rewards($1)', [token])).rows[0].points_remaining), 10)
+  assert.equal((await db.query('select * from public.get_customer_point_history($1)', [token])).rows.length, 1)
+  await db.exec('reset role')
   await authenticate(ids.admin)
   await db.exec('savepoint foreign_customer')
   await assert.rejects(db.query('select public.issue_customer_portal_link($1, $2)', [ids.business, ids.otherCustomer]), { code: '22023' })
@@ -183,4 +201,57 @@ test('an anonymous card shows only the linked customer and revocation prevents f
   await db.exec('reset role')
   await db.exec('set local role anon')
   assert.equal((await db.query('select * from public.get_customer_portal($1)', [token])).rows.length, 0)
+})
+
+test('point redemptions are atomic, idempotent and cannot overspend', async () => {
+  await addVisits(0, 5)
+  await authenticate(ids.admin)
+  const rewardId = (await db.query("insert into public.rewards (business_id, name, points_required) values ($1, 'Café gratis', 30) returning id", [ids.business])).rows[0].id
+  await authenticate(ids.employee)
+  assert.equal(Number((await db.query('select public.get_customer_points($1, $2) as points', [ids.business, ids.customer])).rows[0].points), 30)
+  const first = (await db.query('select * from public.redeem_point_reward($1, $2, $3, $4, $5)', [ids.business, ids.customer, rewardId, ids.branch, ids.request])).rows[0]
+  const retry = (await db.query('select * from public.redeem_point_reward($1, $2, $3, $4, $5)', [ids.business, ids.customer, rewardId, ids.branch, ids.request])).rows[0]
+  assert.deepEqual(retry, first)
+  assert.equal(first.reward_name, 'Café gratis')
+  assert.equal(Number(first.points_spent), 30)
+  assert.equal(Number((await db.query('select public.get_customer_points($1, $2) as points', [ids.business, ids.customer])).rows[0].points), 0)
+  await db.exec('savepoint overspend')
+  await assert.rejects(db.query('select * from public.redeem_point_reward($1, $2, $3, $4, $5)', [ids.business, ids.customer, rewardId, ids.branch, ids.request2]), { code: 'P0001' })
+  await db.exec('rollback to savepoint overspend')
+  await db.exec('reset role')
+  const redemption = (await db.query('select reward_name, points_spent, branch_id, recorded_by from public.point_reward_redemptions')).rows[0]
+  assert.deepEqual(redemption, { reward_name: 'Café gratis', points_spent: 30, branch_id: ids.branch, recorded_by: ids.employee })
+  assert.equal((await db.query('select * from public.point_reward_redemptions')).rows.length, 1)
+})
+
+test('customers may redeem the same point reward again when their remaining balance covers it', async () => {
+  await addVisits(0, 11)
+  await authenticate(ids.admin)
+  const rewardId = (await db.query("insert into public.rewards (business_id, name, points_required) values ($1, 'Café gratis', 30) returning id", [ids.business])).rows[0].id
+  await authenticate(ids.employee)
+  await db.query('select * from public.redeem_point_reward($1, $2, $3, $4, $5)', [ids.business, ids.customer, rewardId, ids.branch, ids.request])
+  await db.query('select * from public.redeem_point_reward($1, $2, $3, $4, $5)', [ids.business, ids.customer, rewardId, ids.branch, ids.request2])
+  assert.equal(Number((await db.query('select public.get_customer_points($1, $2) as points', [ids.business, ids.customer])).rows[0].points), 0)
+  assert.equal((await db.query('select * from public.point_reward_redemptions')).rows.length, 2)
+})
+
+test('point-redemption RPC enforces business, branch and write permissions', async () => {
+  await addVisits(0, 9)
+  await authenticate(ids.admin)
+  const rewardId = (await db.query("insert into public.rewards (business_id, name, points_required) values ($1, 'Café gratis', 30) returning id", [ids.business])).rows[0].id
+  await authenticate(ids.outsider)
+  await db.exec('savepoint outsider_point')
+  await assert.rejects(db.query('select * from public.redeem_point_reward($1, $2, $3, $4, $5)', [ids.business, ids.customer, rewardId, ids.branch, ids.request]), { code: '42501' })
+  await db.exec('rollback to savepoint outsider_point')
+  await db.exec('reset role')
+  await authenticate(ids.employee)
+  for (const [business, customer, reward, branch] of [
+    [ids.business, ids.otherCustomer, rewardId, ids.branch],
+    [ids.business, ids.customer, rewardId, ids.otherBranch],
+  ]) {
+    await db.exec('savepoint mismatch_point')
+    await assert.rejects(db.query('select * from public.redeem_point_reward($1, $2, $3, $4, $5)', [business, customer, reward, branch, ids.request]), { code: '22023' })
+    await db.exec('rollback to savepoint mismatch_point')
+  }
+  await assert.rejects(db.query('delete from public.point_reward_redemptions'), { code: '42501' })
 })

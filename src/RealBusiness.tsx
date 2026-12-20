@@ -88,6 +88,7 @@ export default function RealBusiness({ business, data, userId, email, displayNam
         </nav>
         <div className="sidebar-bottom">
           {data.operator && <button className="nav-item" type="button" onClick={openPlatform}><Building2 size={18} />{t.platform}</button>}
+          <a className="nav-item" href="/mis-tarjetas"><Gift size={18} />{business.language === 'de' ? 'Meine Karten' : 'Mis tarjetas'}</a>
           <div className="real-sidebar-user">{email}</div>
           <button className="nav-item" type="button" disabled={authBusy} onClick={signOut}>{t.signOut}</button>
         </div>

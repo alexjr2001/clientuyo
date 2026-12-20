@@ -20,12 +20,40 @@ type Card = {
   visits_required: number | null
   rewards_available: number | null
 }
-type CardState = { status: 'loading' | 'invalid' | 'error' } | { status: 'ready'; card: Card }
+type PointReward = { reward_id: string; reward_name: string; points_required: number; points_remaining: number }
+type PointRedemption = { reward_name: string; points_spent: number; redeemed_at: string }
+type CardState = { status: 'loading' | 'invalid' | 'error' } | { status: 'ready'; card: Card; pointRewards: PointReward[]; pointHistory: PointRedemption[] }
+
+function parseRows<T>(value: unknown, isRow: (item: unknown) => item is T): T[] {
+  if (!Array.isArray(value) || !value.every(isRow)) throw new Error('Supabase returned an invalid customer-card history.')
+  return value
+}
+
+function isPointReward(value: unknown): value is PointReward {
+  if (typeof value !== 'object' || value === null) return false
+  return 'reward_id' in value && typeof value.reward_id === 'string'
+    && 'reward_name' in value && typeof value.reward_name === 'string'
+    && 'points_required' in value && typeof value.points_required === 'number'
+    && Number.isSafeInteger(value.points_required) && value.points_required > 0
+    && 'points_remaining' in value && typeof value.points_remaining === 'number'
+    && Number.isSafeInteger(value.points_remaining) && value.points_remaining >= 0
+}
+
+function isPointRedemption(value: unknown): value is PointRedemption {
+  if (typeof value !== 'object' || value === null) return false
+  return 'reward_name' in value && typeof value.reward_name === 'string'
+    && 'points_spent' in value && typeof value.points_spent === 'number'
+    && Number.isSafeInteger(value.points_spent) && value.points_spent > 0
+    && 'redeemed_at' in value && typeof value.redeemed_at === 'string'
+}
 
 const words = {
   es: {
     welcome: '¡Hola', subtitle: 'Tu próxima visita te acerca a una recompensa.', card: 'Tarjeta digital',
     points: 'Saldo de puntos', visits: 'Visitas acumuladas', available: 'Premios disponibles', progress: 'Progreso de visitas',
+    pointRewards: 'Recompensas por puntos', pointRedeemHint: 'Pide al personal que escanee tu QR para canjear una recompensa.', readyToRedeem: 'Disponible para canjear',
+    pointsRemaining: 'Puntos restantes', pointHistory: 'Canjes de puntos', pointsUsed: 'puntos usados', noPointRewards: 'Este negocio aún no ofrece recompensas por puntos.',
+    noPointHistory: 'Aún no has canjeado puntos.',
     noProgram: 'Este negocio aún no tiene un premio por visitas.', profile: 'Tu perfil', activity: 'Tu actividad',
     lastVisit: 'Última visita', noVisits: 'Todavía no tienes visitas registradas.', qr: 'QR personal',
     qrHint: 'Muestra este código al personal.', reward: 'Recompensas disponibles', noReward: 'Aún no tienes premios disponibles.',
@@ -36,6 +64,9 @@ const words = {
   de: {
     welcome: 'Hallo', subtitle: 'Mit deinem nächsten Besuch bist du deiner Prämie näher.', card: 'Digitale Karte',
     points: 'Punktestand', visits: 'Besuche gesamt', available: 'Verfügbare Prämien', progress: 'Besuchsfortschritt',
+    pointRewards: 'Punkteprämien', pointRedeemHint: 'Bitte das Personal, deinen QR-Code für die Einlösung zu scannen.', readyToRedeem: 'Einlösbar',
+    pointsRemaining: 'Fehlende Punkte', pointHistory: 'Punkteeinlösungen', pointsUsed: 'eingelöste Punkte', noPointRewards: 'Dieses Geschäft bietet noch keine Punkteprämien an.',
+    noPointHistory: 'Du hast noch keine Punkte eingelöst.',
     noProgram: 'Dieses Geschäft hat noch keine Besuchsprämie eingerichtet.', profile: 'Dein Profil', activity: 'Deine Aktivität',
     lastVisit: 'Letzter Besuch', noVisits: 'Es wurden noch keine Besuche erfasst.', qr: 'Persönlicher QR-Code',
     qrHint: 'Zeige diesen Code dem Personal.', reward: 'Verfügbare Prämien', noReward: 'Du hast noch keine Prämie verfügbar.',
@@ -45,7 +76,7 @@ const words = {
   },
 } satisfies Record<BusinessLanguage, Record<string, string>>
 
-export default function CustomerCard() {
+export default function CustomerCard({ customerId }: { customerId?: string }) {
   const [hash, setHash] = useState(window.location.hash)
   const [reload, setReload] = useState(0)
   const [state, setState] = useState<CardState>({ status: 'loading' })
@@ -68,16 +99,31 @@ export default function CustomerCard() {
 
   useEffect(() => {
     let active = true
-    const token = hash.slice(1)
+    const token = customerId ?? hash.slice(1)
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(token)) {
       setState({ status: 'invalid' })
       return () => { active = false }
     }
     void (async () => {
-      const { data, error } = await getSupabaseClient().rpc('get_customer_portal', { p_token: token }).maybeSingle().overrideTypes<Card, { merge: false }>()
+      const client = getSupabaseClient()
+      const { data, error } = customerId
+        ? await client.rpc('get_my_customer_cards').eq('customer_id', customerId).maybeSingle().overrideTypes<Card, { merge: false }>()
+        : await client.rpc('get_customer_portal', { p_token: token }).maybeSingle().overrideTypes<Card, { merge: false }>()
       if (error) throw error
       if (active) {
-        setState(data ? { status: 'ready', card: data } : { status: 'invalid' })
+        if (data) {
+          const [rewards, history] = await Promise.all([
+            customerId ? client.rpc('get_my_customer_point_rewards', { p_customer_id: customerId }) : client.rpc('get_customer_point_rewards', { p_token: token }),
+            customerId ? client.rpc('get_my_customer_point_history', { p_customer_id: customerId }) : client.rpc('get_customer_point_history', { p_token: token }),
+          ])
+          if (rewards.error) throw rewards.error
+          if (history.error) throw history.error
+          const pointRewards = parseRows<PointReward>(rewards.data, isPointReward)
+          const pointHistory = parseRows<PointRedemption>(history.data, isPointRedemption)
+          if (active) setState({ status: 'ready', card: data, pointRewards, pointHistory })
+        } else {
+          setState({ status: 'invalid' })
+        }
         if (!data || !data.rewards_available) setShowReward(false)
       }
     })().catch((error: unknown) => {
@@ -85,14 +131,14 @@ export default function CustomerCard() {
       if (active) { setShowReward(false); setState({ status: 'error' }) }
     })
     return () => { active = false }
-  }, [hash, reload])
+  }, [hash, reload, customerId])
 
   if (state.status !== 'ready') {
     const message = state.status === 'loading' ? words.es.loading : state.status === 'invalid' ? words.es.invalid : words.es.error
-    return <div className="customer-portal"><header className="portal-header"><div className="portal-header-brand"><img src="/favicon.svg" alt="" /><strong>Clientuyo</strong></div></header><main className="customer-access"><section className="portal-panel customer-access-panel"><p role={state.status === 'error' ? 'alert' : 'status'}>{message}</p>{state.status === 'error' && <button className="button button-outline real-inline-link" type="button" onClick={() => setReload((value) => value + 1)}>{words.es.refresh}</button>}</section></main></div>
+    return <div className="customer-portal"><header className="portal-header"><div className="portal-header-brand"><img src="/favicon.svg" alt="" /><strong>Clientuyo</strong></div></header><main className="customer-access">    <section className="portal-panel customer-access-panel"><p className={state.status === 'loading' ? 'real-loading' : ''} role={state.status === 'error' ? 'alert' : 'status'}>{message}</p>{state.status === 'error' && <button className="button button-outline real-inline-link" type="button" onClick={() => setReload((value) => value + 1)}>{words.es.refresh}</button>}</section></main></div>
   }
 
-  const { card } = state
+  const { card, pointRewards, pointHistory } = state
   const t = words[card.business_language]
   const target = card.visits_required
   const progress = target ? card.visits_total % target : 0
@@ -102,7 +148,7 @@ export default function CustomerCard() {
   const qr = customerQrValue(card.business_id, card.customer_id)
 
   return <div className="customer-portal">
-    <header className="portal-header"><div className="portal-header-brand"><Sparkles size={16} /><strong>{card.business_name}</strong></div><button className="text-button" type="button" onClick={() => setReload((value) => value + 1)}>{t.refresh}</button></header>
+    <header className="portal-header"><div className="portal-header-brand"><Sparkles size={16} /><strong>{card.business_name}</strong></div><div>{customerId && <a className="text-button" href="/mis-tarjetas">{card.business_language === 'de' ? 'Meine Karten' : 'Mis tarjetas'}</a>} <button className="text-button" type="button" onClick={() => setReload((value) => value + 1)}>{t.refresh}</button></div></header>
     <main className="portal-content">
       <div className="portal-welcome"><p>{card.business_name}</p><h1>{t.welcome}, {card.customer_name.split(' ')[0]}</h1><span>{t.subtitle}</span></div>
       <section className="portal-grid">
@@ -115,6 +161,13 @@ export default function CustomerCard() {
           </article>
           <section className="portal-panel"><div className="portal-panel-title"><div><h2>{t.profile}</h2><p>{card.customer_name}</p></div><Clock3 size={19} /></div><div className="portal-stat-grid"><div><span>{t.points}</span><strong>{card.points}</strong></div><div><span>{t.visits}</span><strong>{card.visits_total}</strong></div><div><span>{t.available}</span><strong>{available}</strong></div></div></section>
           <section className="portal-panel portal-activity"><div className="portal-panel-title"><div><h2>{t.activity}</h2></div><Clock3 size={18} /></div>{lastVisit ? <div className="portal-activity-item"><span className="activity-dot"><Check size={13} /></span><span><strong>{t.lastVisit}</strong><small>{lastVisit}</small></span></div> : <p className="portal-empty">{t.noVisits}</p>}</section>
+          <section className="portal-panel portal-point-panel"><div className="portal-panel-title"><div><h2>{t.pointRewards}</h2><p>{t.pointRedeemHint}</p></div><Gift size={18} /></div>{pointRewards.length ? pointRewards.map((reward) => {
+            const remaining = reward.points_remaining
+            const progress = reward.points_required - remaining
+            return <div className="portal-point-reward" key={reward.reward_id}><div className="portal-point-copy"><strong>{reward.reward_name}</strong><span>{remaining === 0 ? t.readyToRedeem : `${t.pointsRemaining}: ${remaining}`}</span></div><div className="portal-point-progress"><span style={{ width: `${progress / reward.points_required * 100}%` }} /></div><small>{progress} / {reward.points_required} pts</small></div>
+          }) : <p className="portal-empty">{t.noPointRewards}</p>}
+            <div className="portal-point-history"><strong>{t.pointHistory}</strong>{pointHistory.length ? pointHistory.map((item, index) => <div className="portal-activity-item" key={`${item.redeemed_at}-${index}`}><span className="activity-dot activity-points"><Gift size={12} /></span><span><strong>{item.reward_name}</strong><small>{new Date(item.redeemed_at).toLocaleDateString(locale)}</small></span><b>−{item.points_spent} {t.pointsUsed}</b></div>) : <p className="portal-empty">{t.noPointHistory}</p>}</div>
+          </section>
         </div>
         <aside className="portal-right">
           <section className="portal-qr-panel"><div className="portal-qr-heading"><span><QrCode size={18} /></span><div><h2>{t.qr}</h2><p>{t.qrHint}</p></div></div><div className="portal-qr"><QRCodeSVG value={qr} size={180} level="H" includeMargin /></div></section>

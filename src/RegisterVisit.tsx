@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Check, X } from 'lucide-react'
 import { QrScanner } from './Extensions'
-import { loadVisitRewardProgress } from './business-data'
+import { loadCustomerPointBalance, loadRewards, loadVisitRewardProgress } from './business-data'
 import { operationError } from './real-data'
 import { getSupabaseClient } from './supabase'
 import { parseCustomerQr } from './customer-qr'
@@ -38,6 +38,15 @@ const words = {
     pendingBranch: 'Hay un canje pendiente de confirmar. Selecciona la misma sucursal que antes.',
     storageError: 'No se pudo guardar el intento de canje en este navegador. Comprueba el almacenamiento y vuelve a intentarlo.',
     cleanupError: 'El canje se registró, pero no se pudo actualizar el almacenamiento del navegador.',
+    pointRewards: 'Canjear puntos',
+    pointsBalance: 'Saldo actual',
+    noPointRewards: 'Este negocio aún no ofrece recompensas por puntos.',
+    pointsNeeded: 'Puntos necesarios',
+    pointsMissing: 'Saldo insuficiente para esta recompensa.',
+    confirmPoints: 'Confirmar canje de puntos',
+    pointRewardSaved: 'Recompensa por puntos canjeada',
+    pointsSpent: 'Puntos canjeados',
+    backRewards: 'Volver a recompensas',
   },
   de: {
     title: 'Kunde scannen',
@@ -67,18 +76,35 @@ const words = {
     pendingBranch: 'Eine Einlösung muss noch bestätigt werden. Wähle dieselbe Filiale wie zuvor.',
     storageError: 'Der Einlöseversuch konnte nicht im Browser gespeichert werden. Prüfe den Speicher und versuche es erneut.',
     cleanupError: 'Die Einlösung wurde erfasst, aber der Browserspeicher konnte nicht aktualisiert werden.',
+    pointRewards: 'Punkte einlösen',
+    pointsBalance: 'Aktueller Punktestand',
+    noPointRewards: 'Dieses Geschäft bietet noch keine Punkteprämien an.',
+    pointsNeeded: 'Benötigte Punkte',
+    pointsMissing: 'Für diese Prämie reicht dein Punktestand nicht aus.',
+    confirmPoints: 'Punkteeinlösung bestätigen',
+    pointRewardSaved: 'Punkteprämie eingelöst',
+    pointsSpent: 'Eingelöste Punkte',
+    backRewards: 'Zurück zu den Prämien',
   },
 } as const
 
 type Customer = { id: string; name: string }
 type Result = { visit_id: string; points: number }
 type Redemption = { redemption_id: string; redeemed_at: string }
+type PointRedemption = { redemption_id: string; reward_name: string; points_spent: number; redeemed_at: string }
+type PointReward = { id: string; name: string; points_required: number }
 type Pending = { requestId: string; branchId: string }
-type Stage = 'scanning' | 'checking' | 'identified' | 'reward' | 'error' | 'visit-saved' | 'reward-saved'
+type PendingPoint = Pending & { rewardId: string }
+type Stage = 'scanning' | 'checking' | 'identified' | 'reward' | 'point-rewards' | 'point-confirm' | 'error' | 'visit-saved' | 'reward-saved' | 'point-saved'
 
 function isPending(value: unknown): value is Pending {
   return typeof value === 'object' && value !== null && 'requestId' in value && typeof value.requestId === 'string'
     && /^[0-9a-f-]{36}$/i.test(value.requestId) && 'branchId' in value && typeof value.branchId === 'string'
+}
+
+function isPendingPoint(value: unknown): value is PendingPoint {
+  return isPending(value) && 'rewardId' in value && typeof value.rewardId === 'string'
+    && /^[0-9a-f-]{36}$/i.test(value.rewardId)
 }
 
 export default function RegisterVisit({ business, branches, userId, onClose, onSaved }: { business: Business; branches: Branch[]; userId: string; onClose: () => void; onSaved: () => void }) {
@@ -91,6 +117,11 @@ export default function RegisterVisit({ business, branches, userId, onClose, onS
   const [points, setPoints] = useState(0)
   const [progress, setProgress] = useState<VisitRewardProgress | null>(null)
   const [hasPending, setHasPending] = useState(false)
+  const [pointRewards, setPointRewards] = useState<PointReward[]>([])
+  const [pointBalance, setPointBalance] = useState(0)
+  const [selectedPointReward, setSelectedPointReward] = useState<PointReward | null>(null)
+  const [hasPendingPoint, setHasPendingPoint] = useState(false)
+  const [pointRedemption, setPointRedemption] = useState<PointRedemption | null>(null)
   const [warning, setWarning] = useState('')
   const t = words[business.language]
 
@@ -236,7 +267,124 @@ export default function RegisterVisit({ business, branches, userId, onClose, onS
     }
   }
 
-  const reset = () => { setCustomer(null); setAmount(''); setProgress(null); setHasPending(false); setError(''); setStage('scanning') }
+  const openPointRewards = async () => {
+    if (!customer) return
+    setBusy(true)
+    setError('')
+    try {
+      const [balance, rewards] = await Promise.all([loadCustomerPointBalance(business.id, customer.id), loadRewards(business.id)])
+      setPointBalance(balance)
+      setPointRewards(rewards.map((reward) => ({ id: reward.id, name: reward.name, points_required: reward.points_required })))
+      setStage('point-rewards')
+    } catch (loadError) {
+      setError(operationError(loadError, business.language))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const choosePointReward = (reward: PointReward) => {
+    if (!customer) return
+    setError('')
+    const key = `clientuyo.point-redemption.${business.id}.${userId}.${customer.id}.${reward.id}`
+    try {
+      const saved = sessionStorage.getItem(key)
+      if (saved) {
+        const pending: unknown = JSON.parse(saved)
+        if (!isPendingPoint(pending) || pending.rewardId !== reward.id) throw new Error('Invalid pending point redemption.')
+        setHasPendingPoint(true)
+        setBranchId(pending.branchId)
+      } else {
+        setHasPendingPoint(false)
+      }
+      setSelectedPointReward(reward)
+      setStage('point-confirm')
+    } catch (storageError) {
+      console.error('Clientuyo: no se pudo leer el canje pendiente de puntos.', storageError instanceof Error ? storageError.name : 'Unknown error')
+      setError(t.storageError)
+    }
+  }
+
+  const redeemPoints = async () => {
+    if (!customer || !selectedPointReward || (!branchId && !hasPendingPoint)) return
+    setBusy(true)
+    setError('')
+    const reward = selectedPointReward
+    const key = `clientuyo.point-redemption.${business.id}.${userId}.${customer.id}.${reward.id}`
+    let requestId: string
+    try {
+      const saved = sessionStorage.getItem(key)
+      if (saved) {
+        const pending: unknown = JSON.parse(saved)
+        if (!isPendingPoint(pending) || pending.rewardId !== reward.id) throw new Error('Invalid pending point redemption.')
+        if (pending.branchId !== branchId) {
+          setError(t.pendingBranch)
+          setBusy(false)
+          return
+        }
+        requestId = pending.requestId
+      } else {
+        requestId = crypto.randomUUID()
+        sessionStorage.setItem(key, JSON.stringify({ requestId, branchId, rewardId: reward.id }))
+      }
+    } catch (storageError) {
+      console.error('Clientuyo: no se pudo conservar el canje pendiente de puntos.', storageError instanceof Error ? storageError.name : 'Unknown error')
+      setError(t.storageError)
+      setBusy(false)
+      return
+    }
+    try {
+      const { data, error: saveError } = await getSupabaseClient().rpc('redeem_point_reward', {
+        p_business_id: business.id, p_customer_id: customer.id, p_reward_id: reward.id, p_branch_id: branchId, p_request_id: requestId,
+      }).single().overrideTypes<PointRedemption, { merge: false }>()
+      if (saveError) throw saveError
+      if (!data) throw new Error('Supabase did not return the point redemption.')
+      setPointRedemption(data)
+      setStage('point-saved')
+      onSaved()
+      try {
+        sessionStorage.removeItem(key)
+        setHasPendingPoint(false)
+      } catch (storageError) {
+        console.error('Clientuyo: no se pudo limpiar el canje pendiente de puntos.', storageError instanceof Error ? storageError.name : 'Unknown error')
+        setWarning(t.cleanupError)
+      }
+    } catch (saveError) {
+      const code = saveError && typeof saveError === 'object' && 'code' in saveError ? saveError.code : ''
+      const invalid = code === 'P0001' || code === '22023' || code === '42501'
+      if (invalid) {
+        try {
+          sessionStorage.removeItem(key)
+          setHasPendingPoint(false)
+        } catch (recoveryError) {
+          console.error('Clientuyo: no se pudo limpiar el canje pendiente de puntos.', recoveryError instanceof Error ? recoveryError.name : 'Unknown error')
+          setError(t.storageError)
+          return
+        }
+        if (code === 'P0001') {
+          try {
+            const [balance, rewards] = await Promise.all([loadCustomerPointBalance(business.id, customer.id), loadRewards(business.id)])
+            setPointBalance(balance)
+            setPointRewards(rewards.map((item) => ({ id: item.id, name: item.name, points_required: item.points_required })))
+            const updatedReward = rewards.find((item) => item.id === reward.id)
+            if (updatedReward) setSelectedPointReward({ id: updatedReward.id, name: updatedReward.name, points_required: updatedReward.points_required })
+          } catch (recoveryError) {
+            setError(operationError(recoveryError, business.language))
+            return
+          }
+        }
+      }
+      setError(code === 'P0001' ? t.pointsMissing : operationError(saveError, business.language))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const reset = () => {
+    setCustomer(null); setAmount(''); setProgress(null); setHasPending(false)
+    setPointRewards([]); setPointBalance(0); setSelectedPointReward(null); setHasPendingPoint(false); setPointRedemption(null)
+    setError(''); setWarning(''); setStage('scanning')
+  }
   const branchField = <label className="setting-field"><span>{t.branch}</span><select value={branchId} onChange={(event) => setBranchId(event.target.value)} required><option value="">{t.chooseBranch}</option>{branches.map((branch) => <option value={branch.id} key={branch.id}>{branch.name}</option>)}</select></label>
 
   return <div className="modal-backdrop" role="presentation">
@@ -251,14 +399,27 @@ export default function RegisterVisit({ business, branches, userId, onClose, onS
         {branchField}
         <label className="setting-field"><span>{t.amount}</span><input type="text" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} required /></label>
         <p className="points-preview"><span>{t.points}</span><strong>{/^\d+(?:[.,]\d{1,2})?$/.test(amount.trim()) && Number(amount.replace(',', '.')) > 0 ? Math.ceil(Number(amount.replace(',', '.')) / 2) : '—'} pts</strong></p>
-        <div className="delete-actions"><button className="button button-outline" type="button" disabled={busy} onClick={reset}>{t.scanAgain}</button><button className="button button-outline" type="button" disabled={busy} onClick={() => void openReward()}>{t.redeem}</button><button className="button button-primary" type="submit" disabled={busy}>{t.confirm}</button></div>
+        <div className="delete-actions"><button className="button button-outline" type="button" disabled={busy} onClick={reset}>{t.scanAgain}</button><button className="button button-outline" type="button" disabled={busy} onClick={() => void openReward()}>{t.redeem}</button><button className="button button-outline" type="button" disabled={busy} onClick={() => void openPointRewards()}>{t.pointRewards}</button><button className="button button-primary" type="submit" disabled={busy}>{t.confirm}</button></div>
       </form>}
       {stage === 'reward' && customer && <form className="purchase-form" onSubmit={(event) => void redeem(event)}>
         <div className="identified-customer"><span className="identified-customer-icon"><Check size={17} /></span><div><small>{t.identified}</small><strong>{customer.name}</strong></div></div>
         {progress && (progress.available > 0 || hasPending) ? <><p className="points-preview"><span>{t.available}: {progress.reward_name}</span><strong>{progress.available}</strong></p>{branchField}<div className="delete-actions"><button className="button button-outline" type="button" disabled={busy} onClick={() => { setError(''); setStage('identified') }}>{t.back}</button><button className="button button-primary" type="submit" disabled={busy}>{hasPending ? t.checkPrevious : t.confirmReward}</button></div></> : <><p className="real-muted">{t.noReward}</p><button className="button button-outline" type="button" onClick={() => { setError(''); setStage('identified') }}>{t.back}</button></>}
       </form>}
+      {stage === 'point-rewards' && customer && <div className="purchase-form">
+        <div className="identified-customer"><span className="identified-customer-icon"><Check size={17} /></span><div><small>{t.identified}</small><strong>{customer.name}</strong></div></div>
+        <p className="points-preview"><span>{t.pointsBalance}</span><strong>{pointBalance} pts</strong></p>
+        {pointRewards.length ? <div className="point-reward-options">{pointRewards.map((reward) => <button className="point-reward-option" key={reward.id} type="button" disabled={busy || reward.points_required > pointBalance} onClick={() => choosePointReward(reward)}><span><strong>{reward.name}</strong><small>{t.pointsNeeded}: {reward.points_required} pts</small></span><b>{reward.points_required <= pointBalance ? '→' : `${reward.points_required - pointBalance} pts`}</b></button>)}</div> : <p className="real-muted">{t.noPointRewards}</p>}
+        <button className="button button-outline" type="button" disabled={busy} onClick={() => { setError(''); setStage('identified') }}>{t.back}</button>
+      </div>}
+      {stage === 'point-confirm' && customer && selectedPointReward && <div className="purchase-form">
+        <div className="identified-customer"><span className="identified-customer-icon"><Check size={17} /></span><div><small>{t.identified}</small><strong>{customer.name}</strong></div></div>
+        <p className="points-preview"><span>{selectedPointReward.name}</span><strong>{selectedPointReward.points_required} pts</strong></p>
+        {branchField}
+        <div className="delete-actions"><button className="button button-outline" type="button" disabled={busy} onClick={() => { setError(''); setStage('point-rewards') }}>{t.backRewards}</button><button className="button button-primary" type="button" disabled={busy || (!branchId && !hasPendingPoint) || (selectedPointReward.points_required > pointBalance && !hasPendingPoint)} onClick={() => void redeemPoints()}>{hasPendingPoint ? t.checkPrevious : t.confirmPoints}</button></div>
+      </div>}
       {stage === 'visit-saved' && <div className="visit-success"><span><Check size={22} /></span><strong>{t.saved}</strong><p>{customer?.name}</p><p className="visit-points-confirmation">+{points} {t.savedPoints}</p><button className="button button-primary" type="button" onClick={onClose}>{t.close}</button></div>}
       {stage === 'reward-saved' && <div className="visit-success"><span><Check size={22} /></span><strong>{t.rewardSaved}</strong><p>{customer?.name} · {progress?.reward_name}</p>{warning && <p className="form-error" role="alert">{warning}</p>}<button className="button button-primary" type="button" onClick={onClose}>{t.close}</button></div>}
+      {stage === 'point-saved' && <div className="visit-success"><span><Check size={22} /></span><strong>{t.pointRewardSaved}</strong><p>{customer?.name} · {pointRedemption?.reward_name}</p><p className="visit-points-confirmation">−{pointRedemption?.points_spent} {t.pointsSpent}</p>{warning && <p className="form-error" role="alert">{warning}</p>}<button className="button button-primary" type="button" onClick={onClose}>{t.close}</button></div>}
     </section>
   </div>
 }

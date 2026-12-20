@@ -606,7 +606,7 @@ function App() {
   const loyaltyTarget = program.type === 'visits' ? program.target : 10
   const loyaltyProgress = (activePortalCustomer?.visits ?? 0) % loyaltyTarget
   if (window.location.pathname === '/acceso-cliente' || window.location.pathname === '/acceso-cliente/') {
-    return <Suspense fallback={<p role="status">{language === 'es' ? 'Cargando acceso…' : 'Zugang wird geladen…'}</p>}><CustomerAccess language={language} /></Suspense>
+    return <Suspense fallback={<p className="real-loading" role="status">{language === 'es' ? 'Cargando acceso…' : 'Zugang wird geladen…'}</p>}><CustomerAccess language={language} /></Suspense>
   }
 
   if (window.location.pathname === '/plataforma' || window.location.pathname === '/plataforma/') {

@@ -50,7 +50,9 @@ before(async () => {
   `)
   await db.exec(await readFile(new URL('../test-data/pruebanegocio.sql', import.meta.url), 'utf8'))
   await db.exec(await readFile(new URL('../migrations/20261219233000_business_activity.sql', import.meta.url), 'utf8'))
+  await db.exec(await readFile(new URL('../migrations/20261220010000_visit_rewards.sql', import.meta.url), 'utf8'))
   await db.exec(await readFile(new URL('../migrations/20261220020000_campaign_operator_only.sql', import.meta.url), 'utf8'))
+  await db.exec(await readFile(new URL('../migrations/20261220030000_manage_loyalty_rewards.sql', import.meta.url), 'utf8'))
 })
 beforeEach(async () => { await db.exec('begin') })
 afterEach(async () => { await db.exec('rollback') })
@@ -151,6 +153,13 @@ test('only business administrators can create rewards, and only operators can cr
   await db.exec('savepoint invalid_description')
   await assert.rejects(db.query("insert into public.campaigns (business_id, name, description) values ($1, 'Empty', '  ')", [ids.business]), { code: '23514' })
   await db.exec('rollback to savepoint invalid_description')
+})
+
+test('new businesses receive the default visit reward', async () => {
+  await authenticate(ids.operator)
+  const created = await db.query("select public.create_business_with_branch('New shop', 'es', '#28362d', 'Main') as id")
+  const reward = await db.query('select name, visits_required from public.visit_reward_programs where business_id = $1', [created.rows[0].id])
+  assert.deepEqual(reward.rows, [{ name: 'Café gratis', visits_required: 10 }])
 })
 
 test('activity schema also installs without the earlier sample tables', async () => {
