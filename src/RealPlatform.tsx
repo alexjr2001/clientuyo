@@ -5,6 +5,7 @@ import BusinessEditor from './BusinessEditor'
 import PlatformVisitRewardEditor from './PlatformVisitRewardEditor'
 import { getSupabaseClient } from './supabase'
 import { operationError } from './real-data'
+import { businessImageUrl } from './business-images'
 import type { BusinessLanguage, MemberRole, WorkspaceData } from './real-data'
 
 type Props = { data: WorkspaceData; refresh: () => Promise<void> }
@@ -103,7 +104,7 @@ export default function RealPlatform({ data, refresh }: Props) {
             <div className="platform-section-heading"><span><Store size={17} /></span><div><h2>Negocios</h2><p>Selecciona un negocio para administrarlo.</p></div></div>
             {data.businesses.length === 0 ? <p className="real-muted">Aún no has creado negocios.</p> : <div className="platform-business-list">
               {data.businesses.map((business) => <article className={`platform-business-row ${selected?.id === business.id ? 'platform-business-selected' : ''}`} key={business.id}>
-                <span className="platform-business-avatar"><Store size={18} /></span>
+                <span className="platform-business-avatar">{business.logo_path ? <img src={businessImageUrl(business.logo_path)} alt="" /> : <Store size={18} />}</span>
                 <span className="platform-business-meta"><strong>{business.name}</strong><small>{business.language.toUpperCase()}</small></span>
                 <button className={`button ${selected?.id === business.id ? 'platform-selected-button' : 'button-outline'}`} type="button" aria-pressed={selected?.id === business.id} disabled={selected?.id === business.id} onClick={() => setSelectedId(business.id)}>
                   {selected?.id === business.id && <Check size={14} />}{selected?.id === business.id ? 'Seleccionado' : 'Configurar'}

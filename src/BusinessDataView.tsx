@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
+import { businessImageUrl } from './business-images'
 import CustomerForm from './CustomerForm'
 import BusinessItemForm from './BusinessItemForm'
 import CustomerCardLink from './CustomerCardLink'
 import VisitRewardHistory from './VisitRewardHistory'
 import PointRewardHistory from './PointRewardHistory'
-import { getSupabaseClient } from './supabase'
+import BusinessCampaignSettings from './BusinessCampaignSettings'
 import { operationError } from './real-data'
 import { loadActivity, loadRewards, loadVisitRewardProgram, summarizeVisits } from './business-data'
 import { customerQrValue } from './customer-qr'
@@ -14,8 +15,7 @@ import type { Branch, Business, BusinessLanguage } from './real-data'
 import type { CSSProperties } from 'react'
 
 export type BusinessSection = 'customers' | 'visits' | 'loyalty' | 'campaigns'
-type Campaign = { id: string; name: string; description: string }
-type Rows = { customers: Customer[]; visits: Visit[]; rewards: Reward[]; campaigns: Campaign[]; pointRedemptions: PointRewardRedemption[] }
+type Rows = { customers: Customer[]; visits: Visit[]; rewards: Reward[]; pointRedemptions: PointRewardRedemption[] }
 
 const words = {
   es: {
@@ -28,9 +28,6 @@ const words = {
     spend: 'Gasto',
     reward: 'Recompensa',
     required: 'Puntos necesarios',
-    campaign: 'Campaña',
-    status: 'Estado',
-    draft: 'Borrador · sin envío',
     restricted: 'Solo el administrador del negocio puede consultar campañas.',
     viewCard: 'Ver tarjeta',
     cardTitle: 'Vista interna del cliente',
@@ -51,7 +48,6 @@ const words = {
     registrationTitle: 'QR de registro para clientes',
     registrationHint: 'Muestra este QR para que el cliente inicie sesión y se registre en tu negocio.',
     registrationLocal: 'En localhost el enlace solo funciona en este ordenador. Usa la aplicación publicada para compartirlo.',
-    campaignsPending: 'Clientuyo gestiona las campañas. El envío automático aún no está disponible.',
     visitReward: 'Premio por visitas',
     visitRewardRule: 'Se cuentan las visitas ya registradas. El canje no descuenta puntos.',
     redeem: 'Canjear recompensa',
@@ -68,9 +64,6 @@ const words = {
     spend: 'Ausgaben',
     reward: 'Prämie',
     required: 'Benötigte Punkte',
-    campaign: 'Kampagne',
-    status: 'Status',
-    draft: 'Entwurf · kein Versand',
     restricted: 'Nur Geschäftsadministratoren können Kampagnen ansehen.',
     viewCard: 'Karte ansehen',
     cardTitle: 'Interne Kundenansicht',
@@ -91,7 +84,6 @@ const words = {
     registrationTitle: 'Registrierungs-QR für Kunden',
     registrationHint: 'Zeige diesen QR-Code, damit sich Kunden anmelden und bei deinem Geschäft registrieren können.',
     registrationLocal: 'Der localhost-Link funktioniert nur auf diesem Computer. Verwende die veröffentlichte App zum Teilen.',
-    campaignsPending: 'Clientuyo verwaltet die Kampagnen. Der automatische Versand ist noch nicht verfügbar.',
     visitReward: 'Besuchsprämie',
     visitRewardRule: 'Bereits erfasste Besuche zählen mit. Beim Einlösen werden keine Punkte abgezogen.',
     redeem: 'Prämie einlösen',
@@ -117,8 +109,7 @@ export default function BusinessDataView({ business, branches, section, language
     if (section === 'campaigns' && !canViewCampaigns) return
     let active = true
     const load = async () => {
-      const client = getSupabaseClient()
-      const result: Rows = { customers: [], visits: [], rewards: [], campaigns: [], pointRedemptions: [] }
+      const result: Rows = { customers: [], visits: [], rewards: [], pointRedemptions: [] }
       if (section === 'customers' || section === 'visits') {
         const activity = await loadActivity(businessId)
         result.customers = activity.customers
@@ -127,10 +118,6 @@ export default function BusinessDataView({ business, branches, section, language
         if (section === 'customers') result.rewards = await loadRewards(businessId)
       } else if (section === 'loyalty') {
         result.rewards = await loadRewards(businessId)
-      } else {
-        const campaigns = await client.from('campaigns').select('id, name, description').eq('business_id', businessId).order('name').overrideTypes<Campaign[], { merge: false }>()
-        if (campaigns.error) throw campaigns.error
-        result.campaigns = campaigns.data
       }
       if (active) setRows(result)
     }
@@ -148,9 +135,10 @@ export default function BusinessDataView({ business, branches, section, language
   }, [businessId, section, language])
 
   if (section === 'campaigns' && !canViewCampaigns) return <p className="real-pending">{t.restricted}</p>
+  if (section === 'campaigns') return <BusinessCampaignSettings business={business} language={language} />
   const names = new Map(rows?.customers.map((customer) => [customer.id, customer.name]))
   const summaries = summarizeVisits(rows?.visits ?? [], rows?.pointRedemptions ?? [])
-  const count = rows && (section === 'customers' ? rows.customers.length : section === 'visits' ? rows.visits.length : section === 'loyalty' ? rows.rewards.length : rows.campaigns.length)
+  const count = rows && (section === 'customers' ? rows.customers.length : section === 'visits' ? rows.visits.length : rows.rewards.length)
   const locale = language === 'de' ? 'de-DE' : 'es-ES'
   const selectedCustomer = rows?.customers.find((customer) => customer.id === selectedCustomerId)
   const selectedPoints = selectedCustomerId ? summaries.get(selectedCustomerId)?.points ?? 0 : 0
@@ -196,7 +184,6 @@ export default function BusinessDataView({ business, branches, section, language
     {section === 'customers' && formOpen && <CustomerForm business={business} onCancel={() => setFormOpen(false)} onSaved={() => void recordSaved()} />}
     {section === 'loyalty' && formOpen && canViewCampaigns && <BusinessItemForm key={editingReward?.id ?? 'new'} business={business} initialReward={editingReward ?? undefined} onCancel={() => { setFormOpen(false); setEditingReward(null) }} onSaved={() => void recordSaved()} />}
     {section === 'loyalty' && <p className="real-muted">{t.pointsRedeemHint}</p>}
-    {section === 'campaigns' && <p className="real-pending">{t.campaignsPending}</p>}
     {notice && <p className="platform-notice" role="status">{notice}</p>}
     {error ? <p className="real-error" role="alert">{error}</p> : !rows ? <p className="real-muted" role="status">{t.loading}</p> : !count ? <p className="real-muted">{section === 'loyalty' ? t.noPointsRewards : t.empty}</p> :
       <div className="panel business-data-panel table-scroll"><table className="customer-table">
@@ -206,12 +193,11 @@ export default function BusinessDataView({ business, branches, section, language
         })}</tbody></>}
         {section === 'visits' && <><thead><tr><th>{t.customer}</th><th>{t.date}</th><th>{t.spend}</th><th>{t.points}</th></tr></thead><tbody>{rows.visits.map((visit) => <tr key={visit.id}><td>{names.get(visit.customer_id)}</td><td>{new Date(`${visit.visit_date}T00:00:00`).toLocaleDateString(locale)}</td><td>{Number(visit.spend).toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td><td>{visit.points}</td></tr>)}</tbody></>}
         {section === 'loyalty' && <><thead><tr><th>{t.reward}</th><th>{t.required}</th>{canViewCampaigns && <th><span className="sr-only">{t.editReward}</span></th>}</tr></thead><tbody>{rows.rewards.map((reward) => <tr key={reward.id}><td>{reward.name}</td><td>{reward.points_required}</td>{canViewCampaigns && <td><button className="text-button" type="button" onClick={() => { setEditingReward(reward); setSaveError(''); setFormOpen(true) }}>{t.editReward}</button></td>}</tr>)}</tbody></>}
-        {section === 'campaigns' && <><thead><tr><th>{t.campaign}</th><th>{t.status}</th></tr></thead><tbody>{rows.campaigns.map((campaign) => <tr key={campaign.id}><td><strong>{campaign.name}</strong><br />{campaign.description}</td><td>{t.draft}</td></tr>)}</tbody></>}
       </table></div>}
     {selectedCustomer && <section className="panel business-card-panel" aria-label={t.cardTitle}>
       <div className="panel-heading"><div><h2>{t.cardTitle}</h2><p>{t.cardNotice}</p></div><button className="text-button" type="button" onClick={() => setSelectedCustomerId(null)}>{t.close}</button></div>
-      <div className="loyalty-card-preview" style={{ '--card-primary': business.card_color } as CSSProperties}>
-        <div className="loyalty-card-top"><span className="loyalty-logo">✳</span><span>{business.name}</span><span className="loyalty-tag">CLIENTUYO</span></div>
+      <div className="loyalty-card-preview" style={{ '--card-primary': business.card_color, '--card-accent': business.card_accent_color, backgroundImage: business.card_image_path ? `linear-gradient(90deg, ${business.card_color}f2, ${business.card_color}ad), url(${businessImageUrl(business.card_image_path)})` : undefined } as CSSProperties}>
+        <div className="loyalty-card-top">{business.logo_path ? <img className="business-logo-small" src={businessImageUrl(business.logo_path)} alt="" /> : <span className="loyalty-logo">✳</span>}<span>{business.name}</span><span className="loyalty-tag">CLIENTUYO</span></div>
         <div className="loyalty-card-main"><p>{selectedCustomer.name}</p><strong>{selectedPoints} <span>{t.points}</span></strong></div>
         <div className="loyalty-card-footer"><span>{reward?.name ?? t.noReward}</span><span>{reward ? `${selectedPoints} / ${reward.points_required}` : '—'}</span></div>
       </div>

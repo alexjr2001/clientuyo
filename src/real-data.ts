@@ -2,7 +2,7 @@ import { getSupabaseClient } from './supabase'
 
 export type BusinessLanguage = 'es' | 'de'
 export type MemberRole = 'admin' | 'employee'
-export type Business = { id: string; name: string; language: BusinessLanguage; card_color: string }
+export type Business = { id: string; name: string; language: BusinessLanguage; card_color: string; card_accent_color: string; logo_path: string | null; card_image_path: string | null }
 export type Branch = { id: string; business_id: string; name: string }
 export type Membership = { business_id: string; user_id: string; role: MemberRole }
 export type WorkspaceData = { operator: boolean; businesses: Business[]; branches: Branch[]; memberships: Membership[] }
@@ -11,7 +11,7 @@ export async function loadWorkspace(): Promise<WorkspaceData> {
   const client = getSupabaseClient()
   const [operator, businesses, branches, memberships] = await Promise.all([
     client.rpc('current_user_is_operator'),
-    client.from('businesses').select('id, name, language, card_color').order('name').overrideTypes<Business[], { merge: false }>(),
+    client.from('businesses').select('id, name, language, card_color, card_accent_color, logo_path, card_image_path').order('name').overrideTypes<Business[], { merge: false }>(),
     client.from('branches').select('id, business_id, name').order('name').overrideTypes<Branch[], { merge: false }>(),
     client.from('business_memberships').select('business_id, user_id, role').overrideTypes<Membership[], { merge: false }>(),
   ])

@@ -22,6 +22,11 @@ const words = {
     chooseBranch: 'Selecciona una sucursal',
     amount: 'Importe del consumo',
     points: 'Puntos que se añadirán',
+    campaignOffer: 'Premio de campaña',
+    noCampaignOffer: 'No aplicar premio de campaña',
+    campaignOfferHint: 'Aplica el premio en caja y registra el importe final. El canje se guardará junto con la visita.',
+    campaignCouponUnavailable: 'Este premio ya venció o fue canjeado. Vuelve a escanear al cliente.',
+    campaignRewardSaved: 'Premio aplicado',
     confirm: 'Confirmar visita',
     invalidAmount: 'Introduce un importe mayor que cero con hasta dos decimales.',
     duplicate: 'Este cliente ya tiene una visita registrada hoy en este negocio.',
@@ -60,6 +65,11 @@ const words = {
     chooseBranch: 'Filiale auswählen',
     amount: 'Kaufbetrag',
     points: 'Punkte, die hinzugefügt werden',
+    campaignOffer: 'Kampagnenprämie',
+    noCampaignOffer: 'Keine Kampagnenprämie anwenden',
+    campaignOfferHint: 'Wende die Prämie an der Kasse an und erfasse den Endbetrag. Die Einlösung wird mit dem Besuch gespeichert.',
+    campaignCouponUnavailable: 'Diese Prämie ist abgelaufen oder wurde bereits eingelöst. Scanne den Kunden erneut.',
+    campaignRewardSaved: 'Prämie angewendet',
     confirm: 'Besuch bestätigen',
     invalidAmount: 'Gib einen Betrag größer als null mit höchstens zwei Dezimalstellen ein.',
     duplicate: 'Für diesen Kunden wurde heute bereits ein Besuch in diesem Geschäft erfasst.',
@@ -89,7 +99,8 @@ const words = {
 } as const
 
 type Customer = { id: string; name: string }
-type Result = { visit_id: string; points: number }
+type CampaignCoupon = { coupon_id: string; campaign_type: 'inactivity' | 'birthday'; reward_description: string; expires_at: string }
+type Result = { visit_id: string; points: number; campaign_reward_description: string | null }
 type Redemption = { redemption_id: string; redeemed_at: string }
 type PointRedemption = { redemption_id: string; reward_name: string; points_spent: number; redeemed_at: string }
 type PointReward = { id: string; name: string; points_required: number }
@@ -107,11 +118,22 @@ function isPendingPoint(value: unknown): value is PendingPoint {
     && /^[0-9a-f-]{36}$/i.test(value.rewardId)
 }
 
+function isCampaignCoupon(value: unknown): value is CampaignCoupon {
+  return typeof value === 'object' && value !== null
+    && 'coupon_id' in value && typeof value.coupon_id === 'string'
+    && 'campaign_type' in value && (value.campaign_type === 'inactivity' || value.campaign_type === 'birthday')
+    && 'reward_description' in value && typeof value.reward_description === 'string'
+    && 'expires_at' in value && typeof value.expires_at === 'string'
+}
+
 export default function RegisterVisit({ business, branches, userId, onClose, onSaved }: { business: Business; branches: Branch[]; userId: string; onClose: () => void; onSaved: () => void }) {
   const [stage, setStage] = useState<Stage>('scanning')
   const [customer, setCustomer] = useState<Customer | null>(null)
   const [branchId, setBranchId] = useState(branches.length === 1 ? branches[0].id : '')
   const [amount, setAmount] = useState('')
+  const [campaignCoupons, setCampaignCoupons] = useState<CampaignCoupon[]>([])
+  const [selectedCampaignCouponId, setSelectedCampaignCouponId] = useState('')
+  const [campaignRewardDescription, setCampaignRewardDescription] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [points, setPoints] = useState(0)
@@ -142,7 +164,14 @@ export default function RegisterVisit({ business, branches, userId, onClose, onS
           setError(t.noCustomer)
           setStage('error')
         } else {
+          const { data: couponRows, error: couponsError } = await getSupabaseClient()
+            .rpc('get_customer_campaign_coupons', { p_business_id: business.id, p_customer_id: data.id })
+            .overrideTypes<CampaignCoupon[], { merge: false }>()
+          if (couponsError) throw couponsError
+          if (!Array.isArray(couponRows) || !couponRows.every(isCampaignCoupon)) throw new Error('Supabase returned invalid campaign coupons.')
           setCustomer(data)
+          setCampaignCoupons(couponRows)
+          setSelectedCampaignCouponId('')
           setStage('identified')
         }
       } catch (queryError) {
@@ -165,16 +194,23 @@ export default function RegisterVisit({ business, branches, userId, onClose, onS
     setError('')
     try {
       const { data, error: saveError } = await getSupabaseClient().rpc('register_visit', {
-        p_business_id: business.id, p_customer_id: customer.id, p_branch_id: branchId, p_spend: value,
+        p_business_id: business.id,
+        p_customer_id: customer.id,
+        p_branch_id: branchId,
+        p_spend: value,
+        p_campaign_coupon_id: selectedCampaignCouponId || null,
       }).single().overrideTypes<Result, { merge: false }>()
       if (saveError) throw saveError
       if (!data) throw new Error('Supabase did not return the recorded visit.')
       setPoints(data.points)
+      setCampaignRewardDescription(data.campaign_reward_description)
       setStage('visit-saved')
       onSaved()
     } catch (saveError) {
       const duplicate = saveError && typeof saveError === 'object' && 'code' in saveError && saveError.code === '23505'
-      setError(duplicate ? t.duplicate : operationError(saveError, business.language))
+      const couponUnavailable = selectedCampaignCouponId
+        && saveError && typeof saveError === 'object' && 'code' in saveError && saveError.code === 'P0001'
+      setError(duplicate ? t.duplicate : couponUnavailable ? t.campaignCouponUnavailable : operationError(saveError, business.language))
     } finally {
       setBusy(false)
     }
@@ -382,6 +418,7 @@ export default function RegisterVisit({ business, branches, userId, onClose, onS
 
   const reset = () => {
     setCustomer(null); setAmount(''); setProgress(null); setHasPending(false)
+    setCampaignCoupons([]); setSelectedCampaignCouponId(''); setCampaignRewardDescription(null)
     setPointRewards([]); setPointBalance(0); setSelectedPointReward(null); setHasPendingPoint(false); setPointRedemption(null)
     setError(''); setWarning(''); setStage('scanning')
   }
@@ -397,6 +434,10 @@ export default function RegisterVisit({ business, branches, userId, onClose, onS
       {stage === 'identified' && customer && <form className="purchase-form" onSubmit={(event) => void register(event)}>
         <div className="identified-customer"><span className="identified-customer-icon"><Check size={17} /></span><div><small>{t.identified}</small><strong>{customer.name}</strong></div></div>
         {branchField}
+        {campaignCoupons.length > 0 && <>
+          <label className="setting-field"><span>{t.campaignOffer}</span><select value={selectedCampaignCouponId} onChange={(event) => setSelectedCampaignCouponId(event.target.value)}><option value="">{t.noCampaignOffer}</option>{campaignCoupons.map((coupon) => <option value={coupon.coupon_id} key={coupon.coupon_id}>{coupon.reward_description} · {new Date(`${coupon.expires_at}T00:00:00`).toLocaleDateString(business.language === 'de' ? 'de-DE' : 'es-ES')}</option>)}</select></label>
+          {selectedCampaignCouponId && <p className="real-muted">{t.campaignOfferHint}</p>}
+        </>}
         <label className="setting-field"><span>{t.amount}</span><input type="text" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} required /></label>
         <p className="points-preview"><span>{t.points}</span><strong>{/^\d+(?:[.,]\d{1,2})?$/.test(amount.trim()) && Number(amount.replace(',', '.')) > 0 ? Math.ceil(Number(amount.replace(',', '.')) / 2) : '—'} pts</strong></p>
         <div className="delete-actions"><button className="button button-outline" type="button" disabled={busy} onClick={reset}>{t.scanAgain}</button><button className="button button-outline" type="button" disabled={busy} onClick={() => void openReward()}>{t.redeem}</button><button className="button button-outline" type="button" disabled={busy} onClick={() => void openPointRewards()}>{t.pointRewards}</button><button className="button button-primary" type="submit" disabled={busy}>{t.confirm}</button></div>
@@ -417,7 +458,7 @@ export default function RegisterVisit({ business, branches, userId, onClose, onS
         {branchField}
         <div className="delete-actions"><button className="button button-outline" type="button" disabled={busy} onClick={() => { setError(''); setStage('point-rewards') }}>{t.backRewards}</button><button className="button button-primary" type="button" disabled={busy || (!branchId && !hasPendingPoint) || (selectedPointReward.points_required > pointBalance && !hasPendingPoint)} onClick={() => void redeemPoints()}>{hasPendingPoint ? t.checkPrevious : t.confirmPoints}</button></div>
       </div>}
-      {stage === 'visit-saved' && <div className="visit-success"><span><Check size={22} /></span><strong>{t.saved}</strong><p>{customer?.name}</p><p className="visit-points-confirmation">+{points} {t.savedPoints}</p><button className="button button-primary" type="button" onClick={onClose}>{t.close}</button></div>}
+      {stage === 'visit-saved' && <div className="visit-success"><span><Check size={22} /></span><strong>{t.saved}</strong><p>{customer?.name}</p><p className="visit-points-confirmation">+{points} {t.savedPoints}</p>{campaignRewardDescription && <p className="visit-points-confirmation">{t.campaignRewardSaved}: {campaignRewardDescription}</p>}<button className="button button-primary" type="button" onClick={onClose}>{t.close}</button></div>}
       {stage === 'reward-saved' && <div className="visit-success"><span><Check size={22} /></span><strong>{t.rewardSaved}</strong><p>{customer?.name} · {progress?.reward_name}</p>{warning && <p className="form-error" role="alert">{warning}</p>}<button className="button button-primary" type="button" onClick={onClose}>{t.close}</button></div>}
       {stage === 'point-saved' && <div className="visit-success"><span><Check size={22} /></span><strong>{t.pointRewardSaved}</strong><p>{customer?.name} · {pointRedemption?.reward_name}</p><p className="visit-points-confirmation">−{pointRedemption?.points_spent} {t.pointsSpent}</p>{warning && <p className="form-error" role="alert">{warning}</p>}<button className="button button-primary" type="button" onClick={onClose}>{t.close}</button></div>}
     </section>

@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react'
 import type { CSSProperties } from 'react'
-import { Check, Clock3, Gift, QrCode, Sparkles, X } from 'lucide-react'
+import { Check, Clock3, CreditCard, Gift, QrCode, Sparkles, UserRound, X } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { customerQrValue } from './customer-qr'
 import { getSupabaseClient } from './supabase'
+import { businessImageUrl } from './business-images'
+import WorkspaceSwitch from './WorkspaceSwitch'
+import ProfileAvatar from './ProfileAvatar'
 import type { BusinessLanguage } from './real-data'
 
 type Card = {
@@ -12,6 +15,9 @@ type Card = {
   business_name: string
   business_language: BusinessLanguage
   card_color: string
+  card_accent_color: string
+  logo_path: string | null
+  card_image_path: string | null
   customer_name: string
   visits_total: number
   points: number
@@ -146,15 +152,24 @@ export default function CustomerCard({ customerId }: { customerId?: string }) {
   const locale = card.business_language === 'de' ? 'de-DE' : 'es-ES'
   const lastVisit = card.last_visit ? new Date(`${card.last_visit}T00:00:00`).toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' }) : null
   const qr = customerQrValue(card.business_id, card.customer_id)
+  const logo = businessImageUrl(card.logo_path)
+  const cardImage = businessImageUrl(card.card_image_path)
 
   return <div className="customer-portal">
-    <header className="portal-header"><div className="portal-header-brand"><Sparkles size={16} /><strong>{card.business_name}</strong></div><div>{customerId && <a className="text-button" href="/mis-tarjetas">{card.business_language === 'de' ? 'Meine Karten' : 'Mis tarjetas'}</a>} <button className="text-button" type="button" onClick={() => setReload((value) => value + 1)}>{t.refresh}</button></div></header>
-    <main className="portal-content">
+    <header className="portal-header"><div className="portal-header-brand">{logo ? <img src={logo} alt="" /> : <Sparkles size={16} />}<strong>{card.business_name}</strong></div><div>{customerId && <WorkspaceSwitch language={card.business_language} inCustomerArea />} <button className="text-button" type="button" onClick={() => setReload((value) => value + 1)}>{t.refresh}</button>{customerId && <ProfileAvatar />}</div></header>
+    {customerId && <aside className="customer-side-nav" aria-label={card.business_language === 'de' ? 'Kundenbereich' : 'Espacio de cliente'}>
+      <a className="customer-side-brand" href="/mis-tarjetas"><Sparkles size={18} /><strong>Clientuyo</strong></a>
+      <nav>
+        <a className="customer-side-nav-active" href="/mis-tarjetas"><CreditCard size={18} />{card.business_language === 'de' ? 'Meine Karten' : 'Mis tarjetas'}</a>
+        <a href="/mis-tarjetas#perfil"><UserRound size={18} />{card.business_language === 'de' ? 'Mein Profil' : 'Mi perfil'}</a>
+      </nav>
+    </aside>}
+    <main className={`portal-content ${customerId ? 'portal-content-with-nav' : ''}`}>
       <div className="portal-welcome"><p>{card.business_name}</p><h1>{t.welcome}, {card.customer_name.split(' ')[0]}</h1><span>{t.subtitle}</span></div>
       <section className="portal-grid">
         <div className="portal-left">
-          <article className="portal-loyalty-card" style={{ '--card-primary': card.card_color } as CSSProperties}>
-            <div className="portal-card-brand"><span className="portal-business-mark"><Sparkles size={16} /></span><span>{card.business_name}</span><small>{t.card}</small></div>
+          <article className="portal-loyalty-card" style={{ '--card-primary': card.card_color, '--card-accent': card.card_accent_color, backgroundImage: cardImage ? `linear-gradient(90deg, ${card.card_color}f2, ${card.card_color}ad), url(${cardImage})` : undefined } as CSSProperties}>
+            <div className="portal-card-brand">{logo ? <img src={logo} alt="" /> : <span className="portal-business-mark"><Sparkles size={16} /></span>}<span>{card.business_name}</span><small>{t.card}</small></div>
             <p>{card.customer_name}</p><strong className="portal-reward-name">{card.reward_name ?? t.noProgram}</strong>
             {target !== null && <>{target <= 20 && <div className="portal-stickers" aria-label={`${t.progress}: ${progress}/${target}`}><div>{Array.from({ length: target }, (_, index) => <span className={index < progress ? 'portal-sticker-filled' : ''} key={index}>{index < progress ? <Check size={12} /> : index + 1}</span>)}</div></div>}<div className="portal-progress-copy"><span>{t.progress}</span><b>{progress} / {target}</b></div><div className="portal-progress-bar"><span style={{ width: `${progress / target * 100}%` }} /></div></>}
             <div className="portal-card-bottom"><span>{t.points}</span><b>{card.points} pts</b></div>

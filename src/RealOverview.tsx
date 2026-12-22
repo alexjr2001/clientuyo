@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowRight, ArrowUpRight, CalendarDays, Gift, Plus, Store, UsersRound } from 'lucide-react'
 import { operationError } from './real-data'
+import { businessImageUrl } from './business-images'
 import { loadActivity, summarizeVisits } from './business-data'
 import { formatRelativeDay } from './relative-date'
 import type { Branch, Business, BusinessLanguage } from './real-data'
@@ -110,6 +111,7 @@ export default function RealOverview({ business, branches, displayName, openCust
   const recent = [...customers].sort((a, b) => (b.lastVisit ?? '').localeCompare(a.lastVisit ?? '')).slice(0, 4)
   const metricValue = (value: number) => activity ? value.toLocaleString(locale) : '—'
   const initials = (name: string) => name.split(' ').map((part) => part[0]).slice(0, 2).join('').toUpperCase()
+  const logo = businessImageUrl(business.logo_path)
 
   return <>
     <div className="page-heading">
@@ -117,8 +119,8 @@ export default function RealOverview({ business, branches, displayName, openCust
       <div className="real-overview-action"><button className="button button-primary" type="button" disabled={!branches.length} title={!branches.length ? t.registerPending : undefined} onClick={openVisit}><Plus size={17} />{t.register}</button>{!branches.length && <small>{t.registerPending}</small>}</div>
     </div>
     <section className="business-summary-brand">
-      <span className="business-summary-placeholder" aria-label={t.photoPending}><Store size={22} /></span>
-      <div><small>{branches.map((branch) => branch.name).join(' · ')}</small><strong>{business.name}</strong><span>{t.space}</span><span>{t.photoPending}</span></div>
+      {logo ? <img src={logo} alt="" /> : <span className="business-summary-placeholder" aria-label={t.photoPending}><Store size={22} /></span>}
+      <div><small>{branches.map((branch) => branch.name).join(' · ')}</small><strong>{business.name}</strong><span>{t.space}</span>{!logo && <span>{t.photoPending}</span>}</div>
     </section>
     {error && <p className="real-error" role="alert">{error}</p>}
     {!activity && !error && <p className="real-muted" role="status">{t.loading}</p>}

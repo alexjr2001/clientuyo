@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState } from 'react'
 import { Building2, Gift, LayoutDashboard, Megaphone, Menu, QrCode, Settings2, UsersRound } from 'lucide-react'
 import BusinessEditor from './BusinessEditor'
+import WorkspaceSwitch from './WorkspaceSwitch'
 import RealOverview from './RealOverview'
 import type { BusinessSection } from './BusinessDataView'
 import type { Business, BusinessLanguage, WorkspaceData } from './real-data'
@@ -48,14 +49,13 @@ type Props = {
   email: string
   displayName: string
   refresh: () => Promise<void>
-  openBusiness: (id: string) => void
   openPlatform: () => void
   signOut: () => void
   authBusy: boolean
   authError: string
 }
 
-export default function RealBusiness({ business, data, userId, email, displayName, refresh, openBusiness, openPlatform, signOut, authBusy, authError }: Props) {
+export default function RealBusiness({ business, data, userId, email, displayName, refresh, openPlatform, signOut, authBusy, authError }: Props) {
   const t = words[business.language]
   const membership = data.memberships.find((member) => member.business_id === business.id && member.user_id === userId)
   const canEdit = data.operator || membership?.role === 'admin'
@@ -81,20 +81,19 @@ export default function RealBusiness({ business, data, userId, email, displayNam
         <a className="brand" href="/"><img className="brand-mark" src="/favicon.svg" alt="" /><span className="brand-name">clientuyo</span></a>
         <div className="workspace-label">{t.workspace}</div>
         {data.businesses.length > 1
-          ? <label className="real-business-switch"><span className="sr-only">{t.select}</span><select value={business.id} onChange={(event) => { setMenuOpen(false); setVisitOpen(false); openBusiness(event.target.value) }}>{data.businesses.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+          ? <label className="real-business-switch"><span className="sr-only">{t.select}</span><select value={business.id} onChange={(event) => { setMenuOpen(false); setVisitOpen(false); window.location.assign(`/negocio/${event.target.value}`) }}>{data.businesses.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
           : <div className="location-switcher"><span className="location-icon"><Building2 size={17} /></span><span className="location-copy"><strong>{business.name}</strong></span></div>}
         <nav className="primary-nav" aria-label={t.workspace}>
           {sections.map((item) => <button className={`nav-item ${section === item.id ? 'nav-item-active' : ''}`} type="button" key={item.id} aria-current={section === item.id ? 'page' : undefined} onClick={() => { setSection(item.id); setMenuOpen(false) }}><item.icon size={18} /><span>{item.label}</span></button>)}
         </nav>
         <div className="sidebar-bottom">
           {data.operator && <button className="nav-item" type="button" onClick={openPlatform}><Building2 size={18} />{t.platform}</button>}
-          <a className="nav-item" href="/mis-tarjetas"><Gift size={18} />{business.language === 'de' ? 'Meine Karten' : 'Mis tarjetas'}</a>
           <div className="real-sidebar-user">{email}</div>
           <button className="nav-item" type="button" disabled={authBusy} onClick={signOut}>{t.signOut}</button>
         </div>
       </aside>
       <main className="main-area">
-        <div className="topbar"><button className="icon-button mobile-menu" type="button" aria-label={t.openMenu} onClick={() => setMenuOpen(true)}><Menu size={19} /></button><div className="breadcrumb"><span>{business.name}</span><span className="breadcrumb-slash">/</span><strong>{sectionName}</strong></div><button className="button button-outline real-mobile-logout" type="button" disabled={authBusy} onClick={signOut}>{t.signOut}</button></div>
+        <div className="topbar"><button className="icon-button mobile-menu" type="button" aria-label={t.openMenu} onClick={() => setMenuOpen(true)}><Menu size={19} /></button><div className="breadcrumb"><span>{business.name}</span><span className="breadcrumb-slash">/</span><strong>{sectionName}</strong></div><WorkspaceSwitch language={business.language} inCustomerArea={false} /><button className="button button-outline real-mobile-logout" type="button" disabled={authBusy} onClick={signOut}>{t.signOut}</button></div>
         <div className="page-content">
           {authError && <p className="real-error" role="alert">{authError}</p>}
           {section === 'overview' ? <RealOverview key={`${business.id}:${business.language}:${activityVersion}`} business={business} branches={branches} displayName={displayName} openCustomers={() => setSection('customers')} openVisit={() => setVisitOpen(true)} /> : section === 'settings' ? <>
